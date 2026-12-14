@@ -747,3 +747,23 @@ func TestStyleDiff(t *testing.T) {
 		})
 	}
 }
+
+func TestColorEqualRGBA(t *testing.T) {
+	c := color.RGBA{R: 1, G: 2, B: 3, A: 128}
+	for _, tc := range []struct {
+		other color.Color
+		want  bool
+	}{
+		{c, true},
+		{color.RGBA{R: 1, G: 2, B: 3, A: 129}, false},
+		{color.RGBA{R: 1, G: 2, B: 4, A: 128}, false},
+		{color.RGBA64{R: 0x101, G: 0x202, B: 0x303, A: 0x8080}, true},
+		{color.NRGBA{R: 1, G: 2, B: 3, A: 128}, false},
+		{&c, true},
+		{nil, false},
+	} {
+		if colorEqual(c, tc.other) != tc.want || colorEqual(tc.other, c) != tc.want {
+			t.Errorf("comparing %#v and %#v in either order should give %v", c, tc.other, tc.want)
+		}
+	}
+}

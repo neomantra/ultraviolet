@@ -420,6 +420,13 @@ func colorEqual(c, o color.Color) bool {
 	if c == nil || o == nil {
 		return false
 	}
+	// RGBA expands each byte to 16 bits without losing information.
+	// Compare the packed values directly when both colors have that type.
+	if a, ok := c.(color.RGBA); ok {
+		if b, ok := o.(color.RGBA); ok {
+			return a == b
+		}
+	}
 	cr, cg, cb, ca := c.RGBA()
 	or, og, ob, oa := o.RGBA()
 	return cr == or && cg == og && cb == ob && ca == oa
