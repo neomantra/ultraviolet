@@ -7,11 +7,24 @@ import (
 	"io"
 	"reflect"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 )
+
+func TestKittyDiacritics(t *testing.T) {
+	want := map[rune]bool{kitty.Diacritic(0): true}
+	for i := 1; kitty.Diacritic(i) != kitty.Diacritic(0); i++ {
+		want[kitty.Diacritic(i)] = true
+	}
+	for r := rune(-1); r <= utf8.MaxRune; r++ {
+		if isKittyDiacritic(r) != want[r] {
+			t.Fatalf("incorrect diacritic membership for %U", r)
+		}
+	}
+}
 
 func TestKittyDriftFastPath(t *testing.T) {
 	check := func(content string) {
@@ -26,7 +39,8 @@ func TestKittyDriftFastPath(t *testing.T) {
 			}
 		}
 	}
-	for r := range kittyDiacritics {
+	for i := 0; i == 0 || kitty.Diacritic(i) != kitty.Diacritic(0); i++ {
+		r := kitty.Diacritic(i)
 		for n := 0; n <= 3; n++ {
 			content := string(kitty.Placeholder)
 			for range n {
