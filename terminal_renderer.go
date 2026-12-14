@@ -223,7 +223,14 @@ func (s *TerminalRenderer) SetMapNewline(v bool) {
 // the screen so that the renderer doesn't disagree with the cell widths it is
 // asked to draw.
 func (s *TerminalRenderer) SetWidthMethod(method ansi.Method) {
-	s.method = method
+	if s.method != method {
+		// A row measured under the previous method may now drift. Treat it
+		// conservatively until paintLine checks it under the new method.
+		for y := range s.driftRows {
+			s.driftRows[y] = true
+		}
+		s.method = method
+	}
 }
 
 // SetGraphemeWidth sets whether the terminal measures cell width using Unicode
@@ -233,10 +240,10 @@ func (s *TerminalRenderer) SetWidthMethod(method ansi.Method) {
 func (s *TerminalRenderer) SetGraphemeWidth(v bool) {
 	if v {
 		s.flags.Set(tGraphemeWidth)
-		s.method = ansi.GraphemeWidth
+		s.SetWidthMethod(ansi.GraphemeWidth)
 	} else {
 		s.flags.Reset(tGraphemeWidth)
-		s.method = ansi.WcWidth
+		s.SetWidthMethod(ansi.WcWidth)
 	}
 }
 
@@ -1006,17 +1013,15 @@ func lineHasDrift(m ansi.Method, line Line) bool {
 	return false
 }
 
-// lineUnchanged reports whether two lines hold the same cells.
-func lineUnchanged(a, b Line) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
+// commonPrefix returns the number of matching cells at the start of two rows.
+func commonPrefix(a, b Line) int {
+	n := min(len(a), len(b))
+	for i := 0; i < n; i++ {
 		if !cellEqual(a.At(i), b.At(i)) {
-			return false
+			return i
 		}
 	}
-	return true
+	return n
 }
 
 // Kitty's fixed diacritic alphabet is zero-width under both width models.
@@ -1050,15 +1055,21 @@ func standardKittyPlaceholder(content string) bool {
 // paintLine brings row y of the screen in line with newbuf. A drift-prone row,
 // or any row when force is set, is repainted; every other row is diffed.
 func (s *TerminalRenderer) paintLine(newbuf *RenderBuffer, y int, force bool) {
-	drift := lineHasDrift(s.method, s.curbuf.Line(y)) || lineHasDrift(s.method, newbuf.Line(y))
-	s.markDrift(y, newbuf.Height(), drift)
-	// A drift-prone row is repainted rather than diffed, but one that matches
-	// the model and that this render did not disturb (see
-	// [TerminalRenderer.damage]) is already on screen as is. Without this,
-	// every touched row holding a wide cell is rewritten on every frame.
-	if drift && !force && (y >= len(s.damaged) || !s.damaged[y]) && lineUnchanged(s.curbuf.Line(y), newbuf.Line(y)) {
-		return
+	oldLine, newLine := s.curbuf.Line(y), newbuf.Line(y)
+	// A touched row may still match the screen. Skip both width scans in
+	// that case unless a previous repaint or width change left drift set.
+	prefix := 0
+	if !force {
+		prefix = commonPrefix(oldLine, newLine)
+		if prefix == len(newLine) && prefix == len(oldLine) && (y >= len(s.damaged) || !s.damaged[y]) {
+			if y < len(s.driftRows) && s.driftRows[y] {
+				s.driftRows[y] = lineHasDrift(s.method, newLine)
+			}
+			return
+		}
 	}
+	drift := lineHasDrift(s.method, oldLine) || lineHasDrift(s.method, newLine)
+	s.markDrift(y, newbuf.Height(), drift)
 	switch {
 	case drift && !s.flags.Contains(tGraphemeWidth):
 		// Clip a cluster the terminal measures wider than the model instead of
@@ -1072,7 +1083,7 @@ func (s *TerminalRenderer) paintLine(newbuf *RenderBuffer, y int, force bool) {
 	case drift || force:
 		s.repaintLine(newbuf, y)
 	default:
-		s.transformLine(newbuf, y)
+		s.transformLine(newbuf, y, prefix)
 	}
 }
 
@@ -1143,70 +1154,50 @@ func (s *TerminalRenderer) markDrift(y, height int, drift bool) {
 
 // transformLine diffs row y against the model and writes only what changed,
 // using [ansi.ICH] and [ansi.DCH] to shift cells. It must not see a drift-prone
-// row; [TerminalRenderer.paintLine] routes those to a repaint.
-func (s *TerminalRenderer) transformLine(newbuf *RenderBuffer, y int) {
-	var firstCell, oLastCell, nLastCell int // first, old last, new last index
+// row; [TerminalRenderer.paintLine] routes those to a repaint. firstCell is
+// the first differing column, or the row width when all cells match.
+func (s *TerminalRenderer) transformLine(newbuf *RenderBuffer, y, firstCell int) {
+	var oLastCell, nLastCell int // old and new last indices
 	oldLine := s.curbuf.Line(y)
 	newLine := newbuf.Line(y)
 
-	// Find the first changed cell in the line
+	if firstCell >= newbuf.Width() {
+		return
+	}
 	blank := newLine.At(0)
 
 	// It might be cheaper to clear leading spaces with [ansi.EL] 1 i.e.
 	// [ansi.EraseLineLeft].
 	if canClearWith(blank) { //nolint:nestif
-		var oFirstCell, nFirstCell int
-		for oFirstCell = 0; oFirstCell < s.curbuf.Width(); oFirstCell++ {
-			if !cellEqual(oldLine.At(oFirstCell), blank) {
-				break
-			}
-		}
+		var nFirstCell int
 		for nFirstCell = 0; nFirstCell < newbuf.Width(); nFirstCell++ {
 			if !cellEqual(newLine.At(nFirstCell), blank) {
 				break
 			}
 		}
 
-		if nFirstCell == oFirstCell {
-			firstCell = nFirstCell
+		// If the leading blank run grew, it starts changing at firstCell.
+		if nFirstCell-firstCell > len(ansi.EraseLineLeft) {
+			if nFirstCell >= newbuf.Width() {
+				s.move(newbuf, 0, y)
+				s.updatePen(blank)
+				_, _ = s.buf.WriteString(ansi.EraseLineRight)
+				s.paint(s.cur.Y, 0, math.MaxInt)
+			} else {
+				s.move(newbuf, nFirstCell-1, y)
+				s.updatePen(blank)
+				_, _ = s.buf.WriteString(ansi.EraseLineLeft)
+				s.paint(s.cur.Y, 0, s.cur.X+1)
+			}
 
-			// Find the first differing cell
-			for firstCell < newbuf.Width() &&
-				cellEqual(oldLine.At(firstCell), newLine.At(firstCell)) {
+			for firstCell < nFirstCell {
+				adoptCell(oldLine, firstCell, blank)
 				firstCell++
 			}
-		} else if oFirstCell > nFirstCell {
-			firstCell = nFirstCell
-		} else if oFirstCell < nFirstCell {
-			firstCell = oFirstCell
-			el1Cost := len(ansi.EraseLineLeft)
-			if el1Cost < nFirstCell-oFirstCell {
-				if nFirstCell >= newbuf.Width() {
-					s.move(newbuf, 0, y)
-					s.updatePen(blank)
-					_, _ = s.buf.WriteString(ansi.EraseLineRight)
-					s.paint(s.cur.Y, 0, math.MaxInt)
-				} else {
-					s.move(newbuf, nFirstCell-1, y)
-					s.updatePen(blank)
-					_, _ = s.buf.WriteString(ansi.EraseLineLeft)
-					s.paint(s.cur.Y, 0, s.cur.X+1)
-				}
-
-				for firstCell < nFirstCell {
-					adoptCell(oldLine, firstCell, blank)
-					firstCell++
-				}
-			}
-		}
-	} else {
-		// Find the first differing cell
-		for firstCell < newbuf.Width() && cellEqual(newLine.At(firstCell), oldLine.At(firstCell)) {
-			firstCell++
 		}
 	}
 
-	// If we didn't find one, we're done
+	// Erasing the leading blanks may have handled the entire row.
 	if firstCell >= newbuf.Width() {
 		return
 	}
