@@ -129,3 +129,65 @@ func TestCursorSelectionCompatibility(t *testing.T) {
 		t.Fatalf("cursor sequence and overwrite fingerprint = %s, want %s", got, want)
 	}
 }
+
+func TestTouchedKittyRow(t *testing.T) {
+	const width = 80
+	r := NewTerminalRenderer(io.Discard, nil)
+	r.SetFullscreen(true)
+	r.Resize(width, 1)
+	buf := NewRenderBuffer(width, 1)
+	for x := range width {
+		buf.SetCell(x, 0, &Cell{Content: string(kitty.Placeholder) + string(kitty.Diacritic(0)) + string(kitty.Diacritic(x)), Width: 1, Style: Style{Fg: ansi.IndexedColor(1)}})
+	}
+	render := func() {
+		t.Helper()
+		buf.TouchLine(0, 0, width)
+		r.Render(buf)
+		if err := r.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	render()
+	render()
+	if r.Painted(buf.Bounds()) {
+		t.Fatal("unchanged grid was painted")
+	}
+	last := buf.CellAt(width-1, 0)
+	last.Style.Fg = ansi.IndexedColor(2)
+	render()
+	if !r.Painted(Rect(width-1, 0, 1, 1)) || !r.curbuf.CellAt(width-1, 0).Equal(last) {
+		t.Fatal("lost image ID change at end of row")
+	}
+	r.Erase()
+	render()
+	if !r.Painted(buf.Bounds()) {
+		t.Fatal("grid was not restored after erase")
+	}
+}
+
+func TestTouchedRowDriftAfterWidthChange(t *testing.T) {
+	r := NewTerminalRenderer(io.Discard, nil)
+	r.SetGraphemeWidth(true)
+	r.Resize(8, 1)
+	buf := NewRenderBuffer(8, 1)
+	buf.SetCell(0, 0, &Cell{Content: "👩‍💻", Width: 1})
+	if !lineHasDrift(ansi.WcWidth, buf.Line(0)) {
+		t.Fatal("test needs a glyph measured differently by the two methods")
+	}
+	check := func(want bool) {
+		t.Helper()
+		buf.TouchLine(0, 0, 8)
+		r.Render(buf)
+		if err := r.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.driftRows[0]; got != want {
+			t.Fatalf("drift = %v, want %v", got, want)
+		}
+	}
+	check(false)
+	r.SetGraphemeWidth(false)
+	check(true)
+	r.SetWidthMethod(ansi.GraphemeWidth)
+	check(false)
+}
