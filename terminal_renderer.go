@@ -1026,16 +1026,27 @@ func commonPrefix(a, b Line) int {
 
 // Kitty's fixed diacritic alphabet is zero-width under both width models.
 // Build membership from the protocol table instead of maintaining a copy.
-var kittyDiacritics = func() map[rune]struct{} {
-	m := map[rune]struct{}{kitty.Diacritic(0): {}}
-	for i := 1; ; i++ {
-		r := kitty.Diacritic(i)
-		if r == kitty.Diacritic(0) {
-			return m
-		}
-		m[r] = struct{}{}
+// One bit per code point through the highest mark (about 15 KiB).
+var kittyDiacritics = func() []uint64 {
+	// Diacritic returns the first mark for out-of-range indices.
+	highest := kitty.Diacritic(0)
+	n := 1
+	for kitty.Diacritic(n) != kitty.Diacritic(0) {
+		highest = max(highest, kitty.Diacritic(n))
+		n++
 	}
+	bits := make([]uint64, highest/64+1)
+	for i := range n {
+		r := kitty.Diacritic(i)
+		bits[r/64] |= 1 << (r % 64)
+	}
+	return bits
 }()
+
+func isKittyDiacritic(r rune) bool {
+	word := uint(r) / 64
+	return word < uint(len(kittyDiacritics)) && kittyDiacritics[word]&(1<<(r%64)) != 0
+}
 
 func standardKittyPlaceholder(content string) bool {
 	marks, ok := strings.CutPrefix(content, string(kitty.Placeholder))
@@ -1044,7 +1055,7 @@ func standardKittyPlaceholder(content string) bool {
 	}
 	count := 0
 	for _, r := range marks {
-		if _, ok := kittyDiacritics[r]; !ok || count == 3 {
+		if count == 3 || !isKittyDiacritic(r) {
 			return false
 		}
 		count++
