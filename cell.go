@@ -413,13 +413,15 @@ func StyleDiff(from, to *Style) string {
 	return b.String()
 }
 
+// Keep the nil checks small enough to inline for unset style colors.
 func colorEqual(c, o color.Color) bool {
-	if c == nil && o == nil {
-		return true
-	}
 	if c == nil || o == nil {
-		return false
+		return c == nil && o == nil
 	}
+	return nonNilColorEqual(c, o)
+}
+
+func nonNilColorEqual(c, o color.Color) bool {
 	// RGBA expands each byte to 16 bits without losing information.
 	// Compare the packed values directly when both colors have that type.
 	if a, ok := c.(color.RGBA); ok {

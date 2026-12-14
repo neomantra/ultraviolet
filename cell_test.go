@@ -767,3 +767,12 @@ func TestColorEqualRGBA(t *testing.T) {
 		}
 	}
 }
+
+func TestColorEqualUnset(t *testing.T) {
+	if !colorEqual(nil, nil) {
+		t.Fatal("two unset colors should compare equal")
+	}
+	if colorEqual(nil, color.RGBA{}) || colorEqual(color.RGBA{}, nil) {
+		t.Fatal("an unset color should differ from transparent black")
+	}
+}
