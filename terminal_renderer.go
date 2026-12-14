@@ -741,7 +741,10 @@ func (s *TerminalRenderer) updatePen(cell *Cell) {
 
 	// Downsample pen when we don't have a [colorprofile.TrueColor],
 	// otherwise, use the original style.
-	newStyle := s.cellStyle(cell)
+	newStyle := cell.Style
+	if s.profile != colorprofile.TrueColor {
+		newStyle = s.cellStyle(cell)
+	}
 	newLink := ConvertLink(cell.Link, s.profile)
 	// The pen records what was actually emitted. Converting it again would
 	// erase protocol colors before we could reset them for ordinary text.
