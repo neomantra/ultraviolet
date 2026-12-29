@@ -108,6 +108,22 @@ func referenceColorEqual(a, b color.Color) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
+	// A theme can give a palette entry any color, so an entry is only itself,
+	// whichever of the two types names it.
+	entry := func(c color.Color) (byte, bool) {
+		switch c := c.(type) {
+		case ansi.BasicColor:
+			return byte(c), true
+		case ansi.IndexedColor:
+			return byte(c), true
+		}
+		return 0, false
+	}
+	ae, aok := entry(a)
+	be, bok := entry(b)
+	if aok || bok {
+		return aok && bok && ae == be
+	}
 	ar, ag, ab, aa := a.RGBA()
 	br, bg, bb, ba := b.RGBA()
 	return ar == br && ag == bg && ab == bb && aa == ba
@@ -119,6 +135,7 @@ func FuzzColorEqual(f *testing.F) {
 	}
 	f.Add(byte(1), byte(1), uint32(0), uint32(1))
 	f.Add(byte(8), byte(8), uint32(0), uint32(0))
+	f.Add(byte(6), byte(14), uint32(0x10203080), uint32(0x10203080)) // both black, until a theme says otherwise
 	f.Fuzz(func(t *testing.T, ka, kb byte, va, vb uint32) {
 		a, b := fuzzColor(ka, va), fuzzColor(kb, vb)
 		want := referenceColorEqual(a, b)
