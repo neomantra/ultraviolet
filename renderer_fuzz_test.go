@@ -17,13 +17,10 @@ func referencePlaceholder(s string) bool {
 		if n == 0 || !strings.HasSuffix(seq, "\x1b\\") {
 			break
 		}
-		switch seq[0] {
-		case 0x90, 0x98, 0x9e, 0x9f:
-		case 0x1b:
-			if !strings.ContainsRune("PX^_", rune(seq[1])) {
-				return false
-			}
-		default:
+		// A C1 control character, on its own or in a sequence, is never passed
+		// through, so neither is a sequence that one introduces.
+		c1 := func(r rune) bool { return r >= 0x80 && r <= 0x9f }
+		if seq[0] != 0x1b || !strings.ContainsRune("PX^_", rune(seq[1])) || strings.ContainsFunc(seq, c1) {
 			return false
 		}
 		s = s[n:]
@@ -40,6 +37,7 @@ func FuzzKittyPlaceholder(f *testing.F) {
 		"\x1b_Ga=q;\x1b\\" + glyph, "\x90qdata\x1b\\" + glyph,
 		"\x1bXx\x1b\\\x1b^y\x1b\\" + glyph, "\x9f" + glyph + "\x1b\\X",
 		"\x1b_" + glyph, "\x1b_\x9c" + glyph, "\x1b[31m" + glyph,
+		"\x1b_a\u009cb\x1b\\" + glyph,
 	} {
 		f.Add(s)
 	}
