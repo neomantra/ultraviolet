@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"hash/maphash"
+	"image/color"
 	"io"
 	"math"
 	"strings"
@@ -157,7 +158,9 @@ type TerminalRenderer struct {
 
 	// profile is the color profile to use when downsampling colors. This is
 	// used to determine the appropriate color the terminal can display.
-	profile colorprofile.Profile
+	profile           colorprofile.Profile
+	colorCacheProfile colorprofile.Profile
+	colorCache        [3]struct{ input, output color.Color }
 }
 
 // NewTerminalRenderer returns a new [TerminalRenderer] that uses the given
@@ -661,7 +664,52 @@ func (s *TerminalRenderer) cellStyle(cell *Cell) Style {
 		style.Fg, style.UnderlineColor = cell.Style.Fg, cell.Style.UnderlineColor
 		return style
 	}
+	if s.profile == colorprofile.ANSI || s.profile == colorprofile.ANSI256 {
+		if s.colorCacheProfile != s.profile {
+			clear(s.colorCache[:])
+			s.colorCacheProfile = s.profile
+		}
+		if style.Fg != nil {
+			style.Fg = s.convertColor(style.Fg, 0)
+		}
+		if style.Bg != nil {
+			style.Bg = s.convertColor(style.Bg, 1)
+		}
+		if style.UnderlineColor != nil {
+			style.UnderlineColor = s.convertColor(style.UnderlineColor, 2)
+		}
+		return style
+	}
 	return ConvertStyle(style, s.profile)
+}
+
+// convertColor reuses the last conversion for each color channel. Keeping the
+// channels separate avoids evicting the foreground when converting a background.
+// Non-cacheable colors are snapshotted via RGBA() so neither this cache nor
+// colorprofile's global map keys on mutable pointers or uncomparable values.
+func (s *TerminalRenderer) convertColor(c color.Color, channel int) color.Color {
+	if !cacheableColor(c) {
+		r, g, b, a := c.RGBA()
+		c = color.RGBA64{R: uint16(r), G: uint16(g), B: uint16(b), A: uint16(a)}
+	}
+	cache := &s.colorCache[channel]
+	if cache.input == c {
+		return cache.output
+	}
+	converted := s.profile.Convert(c)
+	cache.input, cache.output = c, converted
+	return converted
+}
+
+// Cache only immutable, comparable values directly. Custom color implementations
+// can mutate behind a pointer or hold uncomparable fields, and equal RGBA values
+// need not have the same indexed color semantics.
+func cacheableColor(c color.Color) bool {
+	switch c.(type) {
+	case nil, color.RGBA, color.RGBA64, ansi.BasicColor, ansi.IndexedColor, ansi.RGBColor:
+		return true
+	}
+	return false
 }
 
 func isKittyPlaceholder(content string) bool {
