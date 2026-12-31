@@ -1,12 +1,10 @@
 package uv
 
-import "hash/maphash"
-
 // hash returns the hash value of a [Line].
-func hash(h *maphash.Hash, l Line) uint64 {
+func hash(h *lineHasher, l Line) uint64 {
 	h.Reset()
 	for _, c := range l {
-		// maphash writes can not fail
+		// lineHasher writes never fail.
 		_, _ = h.WriteString(c.Content)
 	}
 

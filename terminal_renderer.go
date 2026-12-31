@@ -3,7 +3,6 @@ package uv
 import (
 	"bytes"
 	"errors"
-	"hash/maphash"
 	"image/color"
 	"io"
 	"math"
@@ -137,7 +136,7 @@ type TerminalRenderer struct {
 	buf              *bytes.Buffer // buffer for writing to the screen
 	curbuf           *RenderBuffer // the current buffer
 	tabs             *TabStops
-	hasher           maphash.Hash
+	hasher           lineHasher
 	oldhash, newhash []uint64     // the old and new hash values for each line
 	hashtab          []hashmap    // the hashmap table
 	oldnum           []int        // old indices from previous hash
